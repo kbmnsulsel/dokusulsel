@@ -1,0 +1,390 @@
+<script>
+(() => {
+  'use strict';
+  const $ = (s, el = document) => el.querySelector(s);
+  const MAKS_MB = 20, PER_HALAMAN = 50, KUNCI_TOKEN = 'arsip_token';
+  const EXT = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png'];
+  let token = '', data = null, pengguna = null, tampil = PER_HALAMAN, aktif = null, sibuk = 0;
+
+  /* ── pembantu ── */
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  const simpanToken = t => { token = t; try { t ? sessionStorage.setItem(KUNCI_TOKEN, t) : sessionStorage.removeItem(KUNCI_TOKEN); } catch (e) { /* penyimpanan diblokir */ } };
+  const bacaToken = () => { try { return sessionStorage.getItem(KUNCI_TOKEN) || ''; } catch (e) { return ''; } };
+  const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const tgl = s => { const [y, m, d] = String(s).split('-'); return d ? `${+d} ${BULAN[m - 1]} ${y}` : ''; };
+  const ukuran = kb => kb >= 1024 ? (kb / 1024).toFixed(1).replace('.', ',') + ' MB' : kb + ' KB';
+  const kategori = id => data.kategori.find(k => k.id === id);
+  const ikon = n => `<svg aria-hidden="true"><use href="#i-${n}"/></svg>`;
+
+  let jeda;
+  function pesan(teks, salah) {
+    const el = $('#pesan');
+    el.textContent = teks;
+    el.className = 'pesan tampil' + (salah ? ' salah' : '');
+    clearTimeout(jeda);
+    jeda = setTimeout(() => el.classList.remove('tampil'), salah ? 6000 : 3500);
+  }
+
+  /** Memanggil server; hasil gagal menjadi Error dengan pesan siap tampil. */
+  function server(fungsi, ...arg) {
+    sibuk++;
+    $('#kemajuan').hidden = false;
+    return new Promise((ok, tolak) => {
+      google.script.run
+        .withSuccessHandler(r => {
+          if (r && r.ok) return ok(r.data);
+          const e = new Error((r && r.pesan) || 'Server tidak memberi jawaban. Coba lagi.');
+          e.sesi = !!r && r.kode === 'SESI';
+          if (e.sesi) keLogin(e.message);
+          tolak(e);
+        })
+        .withFailureHandler(() => tolak(new Error('Tidak dapat terhubung ke server. Periksa koneksi internet Anda.')))[fungsi](...arg);
+    }).finally(() => { if (--sibuk === 0) $('#kemajuan').hidden = true; });
+  }
+  const api = (aksi, isi) => server('api', aksi, token, isi || {});
+
+  /** Mengunci form selama proses dan menampilkan galat di dalam form. */
+  function pasangForm(form, labelProses, kerja) {
+    form.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const btn = $('button:not([type=button])', form), galat = $('.galat', form), label = btn.textContent;
+      if (btn.disabled) return;
+      galat.hidden = true;
+      btn.disabled = true;
+      btn.textContent = labelProses();
+      form.dataset.proses = '1';
+      try { await kerja(form.elements); }
+      catch (e) { if (!e.sesi || form.id === 'formLogin') { galat.textContent = e.message; galat.hidden = false; galat.scrollIntoView({ block: 'nearest' }); } }
+      finally { btn.disabled = false; btn.textContent = label; delete form.dataset.proses; }
+    });
+  }
+
+  function bukaDialog(id) {
+    const d = $(id);
+    $('.galat', d).hidden = true;
+    d.showModal();
+    d.scrollTop = 0;
+  }
+
+  /* ── login & navigasi ── */
+  function keLogin(info) {
+    simpanToken('');
+    data = pengguna = null;
+    $('#pesan').classList.remove('tampil');
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    $('#layarApp').hidden = true;
+    $('#layarLogin').hidden = false;
+    ['#daftar', '#daftarKategori', '#daftarPengguna'].forEach(s => { $(s).innerHTML = ''; });
+    const g = $('#formLogin .galat');
+    g.hidden = !info;
+    g.textContent = info || '';
+    $('#formLogin').elements.password.value = '';
+    $('#formLogin').elements.username.focus();
+  }
+
+  function keApp() {
+    $('#layarLogin').hidden = true;
+    $('#layarApp').hidden = false;
+    $('#cari').value = '';
+    buka('dokumen');
+  }
+
+  function buka(nama) {
+    ['dokumen', 'pengaturan'].forEach(h => {
+      $('#hal-' + h).hidden = h !== nama;
+      const b = $(`#menu [data-halaman=${h}]`);
+      h === nama ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+    });
+    if (nama === 'pengaturan' && !pengguna) muatPengguna();
+  }
+
+  function terima(baru) {
+    if (baru.token) simpanToken(baru.token);
+    data = baru;
+    $('#namaSaya').textContent = data.saya.nama;
+    $('#menu').hidden = data.saya.role !== 'Admin';
+    isiFilter();
+    gambar();
+    if (data.saya.role === 'Admin') gambarKategori();
+  }
+
+  /* ── daftar dokumen ── */
+  const tahun = d => (d.tanggal || d.diunggah).slice(0, 4);
+
+  function isiPilihan(sel, awal, daftar) {
+    const lama = sel.value;
+    sel.innerHTML = `<option value="">${awal}</option>` + daftar.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+    sel.value = daftar.some(([v]) => v === lama) ? lama : '';
+  }
+
+  function isiFilter() {
+    isiPilihan($('#filterKategori'), 'Semua kategori', data.kategori.filter(k => k.aktif || k.dipakai).map(k => [k.id, k.nama]));
+    const th = [...new Set(data.dokumen.map(tahun))].filter(Boolean).sort().reverse();
+    isiPilihan($('#filterTahun'), 'Semua tahun', th.map(t => [t, t]));
+  }
+
+  const kataCari = () => $('#cari').value.toLowerCase().split(/\s+/).filter(Boolean);
+
+  function sorot(teks, kata) {
+    if (!kata.length) return esc(teks);
+    const pola = new RegExp('(' + kata.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    return String(teks).split(pola).map((s, i) => i % 2 ? `<mark>${esc(s)}</mark>` : esc(s)).join('');
+  }
+
+  function gambar() {
+    const kata = kataCari(), fk = $('#filterKategori').value, ft = $('#filterTahun').value;
+    const hasil = data.dokumen.filter(d => {
+      if (fk && d.kategori !== fk || ft && tahun(d) !== ft) return false;
+      const isi = [d.nomor, d.judul, d.keterangan, d.file].join(' ').toLowerCase();
+      return kata.every(k => isi.includes(k));
+    });
+    $('#jumlah').textContent = data.dokumen.length ? `${hasil.length} dokumen` : '';
+    if (!hasil.length) {
+      $('#daftar').innerHTML = data.dokumen.length
+        ? '<div class="panel kosong"><b>Dokumen tidak ditemukan</b><span class="redup">Coba kata kunci lain atau hapus filter.</span><button class="btn" data-aksi="bersihkan">Hapus pencarian</button></div>'
+        : '<div class="panel kosong"><b>Belum ada dokumen</b><span class="redup">Dokumen yang diunggah akan muncul di sini.</span><button class="btn utama" data-aksi="unggah">Upload dokumen pertama</button></div>';
+      return;
+    }
+    $('#daftar').innerHTML = `<div class="panel"><table class="dok-tabel"><thead><tr><th>Dokumen</th><th>Kategori</th><th>Tanggal</th><th></th></tr></thead><tbody>${
+      hasil.slice(0, tampil).map(d => `<tr data-id="${esc(d.id)}">
+        <td><div class="dok"><span class="tipe ${esc(d.tipe.toLowerCase().slice(0, 3))}">${esc(d.tipe)}</span><div>
+          ${d.nomor ? `<small>${sorot(d.nomor, kata)}</small>` : ''}<b>${sorot(d.judul, kata)}</b>
+          ${d.keterangan ? `<small>${sorot(d.keterangan, kata)}</small>` : ''}
+          <small>${sorot(d.file, kata)}, ${ukuran(d.kb)}, oleh ${esc(d.oleh)}</small></div></div></td>
+        <td>${esc((kategori(d.kategori) || {}).nama || '-')}</td>
+        <td class="tgl">${tgl(d.tanggal) || '-'}</td>
+        <td class="aksi"><button class="btn sm" data-aksi="unduh">${ikon('unduh')}Download</button>${d.boleh
+          ? `<button class="ikon" data-aksi="ubah" aria-label="Ubah ${esc(d.judul)}" title="Ubah">${ikon('ubah')}</button><button class="ikon hapus" data-aksi="hapus" aria-label="Hapus ${esc(d.judul)}" title="Hapus">${ikon('hapus')}</button>` : ''}</td></tr>`).join('')
+    }</tbody></table></div>${hasil.length > tampil ? '<button class="btn lagi" data-aksi="lagi">Tampilkan lebih banyak</button>' : ''}`;
+  }
+
+  async function unduh(id, btn) {
+    const isi = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Menyiapkan…';
+    try {
+      const bagian = [];
+      let r, i = 0;
+      do {
+        r = await api('dokumen.unduh', { id, bagian: i });
+        const biner = atob(r.isi), arr = new Uint8Array(biner.length);
+        for (let j = 0; j < biner.length; j++) arr[j] = biner.charCodeAt(j);
+        bagian.push(arr);
+        i++;
+        if (r.jumlah > 1) btn.textContent = Math.round(i / r.jumlah * 100) + '%';
+      } while (i < r.jumlah);
+      const url = URL.createObjectURL(new Blob(bagian, { type: r.tipe }));
+      const a = Object.assign(document.createElement('a'), { href: url, download: r.nama });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      pesan('Dokumen diunduh.');
+    } catch (e) { if (!e.sesi) pesan(e.message, true); }
+    finally { btn.disabled = false; btn.innerHTML = isi; }
+  }
+
+  /* ── form dokumen ── */
+  const fDok = $('#formDokumen');
+
+  function bukaDokumen(d) {
+    aktif = d || null;
+    fDok.reset();
+    $('#jdlDokumen').textContent = d ? 'Ubah data dokumen' : 'Upload dokumen';
+    $('.utama', fDok).textContent = d ? 'Simpan' : 'Upload';
+    $('#kotakFile').hidden = !!d;
+    infoFile();
+    const el = fDok.elements;
+    isiPilihan(el.kategori, 'Pilih kategori', data.kategori.filter(k => k.aktif || d && k.id === d.kategori).map(k => [k.id, k.nama]));
+    el.kategori.value = d ? d.kategori : '';
+    if (d) ['nomor', 'judul', 'tanggal', 'keterangan'].forEach(n => { el[n].value = d[n]; });
+    infoNomor();
+    bukaDialog('#dlgDokumen');
+  }
+
+  const infoNomor = () => {
+    const k = kategori(fDok.elements.kategori.value);
+    $('#ketNomor').textContent = k && k.wajibNomor ? 'wajib' : 'opsional';
+  };
+
+  function infoFile() {
+    const f = fDok.elements.file.files[0];
+    $('#kotakFile').classList.toggle('siap', !!f);
+    $('#namaFile').textContent = f ? f.name : 'Pilih file atau tarik ke sini';
+    $('#infoFile').textContent = f ? `${ukuran(Math.max(1, Math.round(f.size / 1024)))}. Klik untuk mengganti.` : `PDF, Word, Excel, PowerPoint, JPG, PNG. Maksimal ${MAKS_MB} MB.`;
+  }
+
+  function cekFile(f) {
+    if (!f) throw new Error('Pilih file yang akan diunggah.');
+    if (!EXT.includes(f.name.split('.').pop().toLowerCase())) throw new Error('Format file tidak didukung. Gunakan PDF, Word, Excel, PowerPoint, JPG, atau PNG.');
+    if (!f.size) throw new Error('File kosong. Periksa kembali file Anda.');
+    if (f.size > MAKS_MB * 1048576) throw new Error(`Ukuran file melebihi ${MAKS_MB} MB.`);
+  }
+
+  fDok.elements.kategori.addEventListener('change', infoNomor);
+  fDok.elements.file.addEventListener('change', () => {
+    infoFile();
+    const f = fDok.elements.file.files[0], j = fDok.elements.judul;
+    if (f && !j.value.trim()) j.value = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').slice(0, 250);
+  });
+  ['dragover', 'dragleave', 'drop'].forEach(n => $('#dlgDokumen').addEventListener(n, ev => {
+    ev.preventDefault();
+    if (aktif || fDok.dataset.proses) return;
+    $('#kotakFile').classList.toggle('siap', n === 'dragover' || !!fDok.elements.file.files[0]);
+    if (n === 'drop' && ev.dataTransfer.files.length) {
+      fDok.elements.file.files = ev.dataTransfer.files;
+      fDok.elements.file.dispatchEvent(new Event('change'));
+    }
+  }));
+
+  pasangForm(fDok, () => aktif ? 'Menyimpan…' : 'Mengunggah…', async el => {
+    if (!aktif) cekFile(el.file.files[0]);
+    const k = kategori(el.kategori.value);
+    if (!k) throw new Error('Pilih kategori dokumen.');
+    if (k.wajibNomor && !el.nomor.value.trim()) throw new Error(`Nomor dokumen wajib diisi untuk kategori ${k.nama}.`);
+    if (!el.judul.value.trim()) throw new Error('Judul wajib diisi.');
+    const ubah = aktif;
+    el.token.value = token;
+    const baru = ubah
+      ? await api('dokumen.ubah', { id: ubah.id, kategori: k.id, nomor: el.nomor.value, judul: el.judul.value, tanggal: el.tanggal.value, keterangan: el.keterangan.value })
+      : await server('unggahDokumen', fDok);
+    $('#dlgDokumen').close();
+    terima(baru);
+    pesan(ubah ? 'Perubahan disimpan.' : 'Dokumen berhasil diunggah.');
+  });
+
+  /* ── hapus ── */
+  let kerjaHapus = null;
+  function konfirmasi(judul, isi, kerja) {
+    $('#jdlHapus').textContent = judul;
+    $('#isiHapus').textContent = isi;
+    kerjaHapus = kerja;
+    bukaDialog('#dlgHapus');
+  }
+  pasangForm($('#formHapus'), () => 'Menghapus…', async () => {
+    const baru = await kerjaHapus();
+    $('#dlgHapus').close();
+    terima(baru);
+    pesan('Berhasil dihapus.');
+  });
+
+  /* ── pengaturan ── */
+  const status = on => `<span class="status ${on ? 'on' : ''}">${on ? 'Aktif' : 'Nonaktif'}</span>`;
+
+  function gambarKategori() {
+    $('#daftarKategori').innerHTML = `<div class="panel"><table><thead><tr><th>Nama</th><th>Nomor dokumen</th><th>Status</th><th></th></tr></thead><tbody>${
+      data.kategori.map(k => `<tr data-id="${esc(k.id)}"><td><b>${esc(k.nama)}</b></td><td>${k.wajibNomor ? 'Nomor wajib' : 'Nomor opsional'}</td><td>${status(k.aktif)}</td>
+        <td class="aksi"><button class="btn sm" data-aksi="ubah">Ubah</button>${k.dipakai ? '' : `<button class="ikon hapus" data-aksi="hapus" aria-label="Hapus ${esc(k.nama)}" title="Hapus">${ikon('hapus')}</button>`}</td></tr>`).join('')
+    }</tbody></table></div>`;
+  }
+
+  async function muatPengguna() {
+    $('#daftarPengguna').innerHTML = '<div class="panel"><div class="rangka"></div><div class="rangka"></div></div>';
+    try { pengguna = await api('pengguna.daftar'); gambarPengguna(); }
+    catch (e) {
+      if (!e.sesi) $('#daftarPengguna').innerHTML = `<div class="panel kosong"><span>${esc(e.message)}</span><button class="btn" data-aksi="ulang">Coba lagi</button></div>`;
+    }
+  }
+
+  function gambarPengguna() {
+    $('#daftarPengguna').innerHTML = `<div class="panel"><table><thead><tr><th>Nama</th><th>Username</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${
+      pengguna.map(u => `<tr data-id="${esc(u.id)}"><td><b>${esc(u.nama)}</b></td><td>${esc(u.username)}</td><td>${esc(u.role)}</td><td>${status(u.aktif)}</td>
+        <td class="aksi"><button class="btn sm" data-aksi="ubah">Ubah</button></td></tr>`).join('')
+    }</tbody></table></div>`;
+  }
+
+  function bukaKategori(k) {
+    aktif = k || null;
+    const f = $('#formKategori'), el = f.elements;
+    f.reset();
+    $('#jdlKategori').textContent = k ? 'Ubah kategori' : 'Tambah kategori';
+    el.nama.value = k ? k.nama : '';
+    el.wajibNomor.checked = !!k && k.wajibNomor;
+    el.aktif.checked = !k || k.aktif;
+    bukaDialog('#dlgKategori');
+  }
+  pasangForm($('#formKategori'), () => 'Menyimpan…', async el => {
+    const baru = await api('kategori.simpan', { id: aktif ? aktif.id : '', nama: el.nama.value, wajibNomor: el.wajibNomor.checked, aktif: el.aktif.checked });
+    $('#dlgKategori').close();
+    terima(baru);
+    pesan('Kategori disimpan.');
+  });
+
+  function bukaPengguna(u) {
+    aktif = u || null;
+    const f = $('#formPengguna'), el = f.elements;
+    f.reset();
+    $('#jdlPengguna').textContent = u ? 'Ubah pengguna' : 'Tambah pengguna';
+    $('#ketSandi').textContent = u ? 'kosongkan jika tidak diganti' : 'minimal 8 karakter';
+    if (u) { el.nama.value = u.nama; el.username.value = u.username; el.role.value = u.role; }
+    el.aktif.checked = !u || u.aktif;
+    bukaDialog('#dlgPengguna');
+  }
+  pasangForm($('#formPengguna'), () => 'Menyimpan…', async el => {
+    const r = await api('pengguna.simpan', { id: aktif ? aktif.id : '', nama: el.nama.value, username: el.username.value, password: el.password.value, role: el.role.value, aktif: el.aktif.checked });
+    if (r.token) simpanToken(r.token);
+    pengguna = r.pengguna;
+    gambarPengguna();
+    $('#dlgPengguna').close();
+    pesan('Pengguna disimpan.');
+    terima(await api('muat'));     // nama atau role bisa ikut berubah di layar
+    if (data.saya.role !== 'Admin') buka('dokumen');
+  });
+
+  /* ── peristiwa ── */
+  pasangForm($('#formLogin'), () => 'Memeriksa…', async el => {
+    const r = await server('api', 'login', '', { username: el.username.value, password: el.password.value });
+    el.password.value = '';
+    $('#filterKategori').value = $('#filterTahun').value = '';
+    tampil = PER_HALAMAN;
+    keApp();
+    $('#cari').value = '';
+    terima(r);
+  });
+  $('#btnKeluar').addEventListener('click', () => keLogin());
+  $('#menu').addEventListener('click', ev => { const h = ev.target.dataset.halaman; if (h) buka(h); });
+  $('#btnUnggah').addEventListener('click', () => data && bukaDokumen());
+  $('#btnKategori').addEventListener('click', () => bukaKategori());
+  $('#btnPengguna').addEventListener('click', () => bukaPengguna());
+  ['#cari', '#filterKategori', '#filterTahun'].forEach(s => $(s).addEventListener('input', () => { tampil = PER_HALAMAN; if (data) gambar(); }));
+  document.querySelectorAll('[data-tutup]').forEach(b => b.addEventListener('click', () => { if (!b.closest('form').dataset.proses) b.closest('dialog').close(); }));
+  document.querySelectorAll('dialog').forEach(d => d.addEventListener('cancel', ev => { if ($('form', d).dataset.proses) ev.preventDefault(); }));
+
+  const klik = (wadah, tangani) => $(wadah).addEventListener('click', ev => {
+    const b = ev.target.closest('[data-aksi]');
+    if (b) tangani(b.dataset.aksi, (b.closest('[data-id]') || { dataset: {} }).dataset.id, b);
+  });
+  klik('#daftar', (aksi, id, btn) => {
+    const d = data && data.dokumen.find(x => x.id === id);
+    if (aksi === 'unduh') unduh(id, btn);
+    if (aksi === 'ubah') bukaDokumen(d);
+    if (aksi === 'hapus') konfirmasi('Hapus dokumen ini?', `"${d.judul}" tidak akan tampil lagi. File dipindahkan ke Sampah Drive dan masih dapat dipulihkan selama 30 hari.`, () => api('dokumen.hapus', { id }));
+    if (aksi === 'unggah') bukaDokumen();
+    if (aksi === 'lagi') { tampil += PER_HALAMAN; gambar(); }
+    if (aksi === 'bersihkan') { $('#cari').value = $('#filterKategori').value = $('#filterTahun').value = ''; gambar(); $('#cari').focus(); }
+    if (aksi === 'muat') mulai();
+  });
+  klik('#daftarKategori', (aksi, id) => {
+    const k = kategori(id);
+    if (aksi === 'ubah') bukaKategori(k);
+    if (aksi === 'hapus') konfirmasi('Hapus kategori ini?', `Kategori "${k.nama}" akan dihapus permanen.`, () => api('kategori.hapus', { id }));
+  });
+  klik('#daftarPengguna', (aksi, id) => {
+    if (aksi === 'ubah') bukaPengguna(pengguna.find(u => u.id === id));
+    if (aksi === 'ulang') muatPengguna();
+  });
+
+  /* ── mulai ── */
+  async function mulai() {
+    token = bacaToken();
+    if (!token) return keLogin();
+    keApp();
+    $('#daftar').innerHTML = '<div class="panel">' + '<div class="rangka"></div>'.repeat(5) + '</div>';
+    try { terima(await api('muat')); }
+    catch (e) {
+      if (!e.sesi) $('#daftar').innerHTML = `<div class="panel kosong"><span>${esc(e.message)}</span><button class="btn" data-aksi="muat">Coba lagi</button></div>`;
+    }
+  }
+  mulai();
+})();
+</script>

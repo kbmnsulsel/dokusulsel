@@ -3,7 +3,7 @@
 Terakhir diperbarui: 23 Desember 2026
 
 ## Status
-Rancangan v2 DISETUJUI pengguna (SETUJU). PRD sudah dibuat di PRD.md. Berikutnya: tahap pembuatan aplikasi, belum dimulai.
+PRD disetujui dan aplikasi versi 1 SELESAI DIBUAT di folder app/. Belum dipasang di akun Google kantor.
 
 ## Permintaan pengguna
 - WebApp simpel dan elegan.
@@ -42,5 +42,15 @@ Rancangan v2 DISETUJUI pengguna (SETUJU). PRD sudah dibuat di PRD.md. Berikutnya
 - Reset password dilakukan oleh Admin.
 - Filter tahun memakai Tanggal_Dokumen, atau Tanggal_Upload jika kosong.
 
+## Aplikasi versi 1
+- File: app/Kode.gs, app/Index.html, app/Stylesheet.html, app/JavaScript.html. Panduan pasang: PANDUAN.md.
+- Tanpa dashboard, grafik, dan mode gelap, sesuai permintaan aplikasi simpel.
+- Kunci rahasia dibuat otomatis dan disimpan di Script Properties, password disimpan sebagai hash.
+- Sesi login 12 jam; 5 kali salah password = terkunci 15 menit. Ganti password atau nonaktif = sesi langsung putus.
+- Larangan nomor sama berlaku per kategori yang bertanda "nomor wajib".
+- Pengujian: uji server dan uji tampilan lulus memakai tiruan layanan Google. Belum diuji di Apps Script sungguhan.
+
 ## Langkah berikutnya
-Pengguna meninjau PRD.md, lalu masuk tahap pembuatan aplikasi. Flow Diagram ditampilkan di chat dan tidak dimasukkan ke PRD.
+1. Pengguna memasang aplikasi mengikuti PANDUAN.md.
+2. Uji di Apps Script asli: upload, cari, download, termasuk satu file besar mendekati 20 MB.
+3. Laporkan error atau permintaan perubahan.
