@@ -3,7 +3,7 @@
 Terakhir diperbarui: 23 Desember 2026
 
 ## Status
-MODE PERENCANAAN. Rancangan v2 sudah diajukan, menunggu persetujuan (SETUJU). PRD belum dibuat.
+Rancangan v2 DISETUJUI pengguna (SETUJU). PRD sudah dibuat di PRD.md. Berikutnya: tahap pembuatan aplikasi, belum dimulai.
 
 ## Permintaan pengguna
 - WebApp simpel dan elegan.
@@ -12,7 +12,7 @@ MODE PERENCANAAN. Rancangan v2 sudah diajukan, menunggu persetujuan (SETUJU). PR
 - Dokumen yang diupload hanya Surat Keputusan (SK) dan dokumen internal kantor.
 - KEPUTUSAN: bukan akses publik, semua pengguna wajib login.
 
-## Rancangan v2 (usulan, belum disetujui)
+## Rancangan v2 (disetujui)
 - Teknologi: Google Apps Script, Google Sheets (data), Google Drive (berkas), HTML/CSS/JS.
 - Akses: portal privat, wajib login, tanpa halaman publik.
 - Role:
@@ -32,9 +32,15 @@ MODE PERENCANAAN. Rancangan v2 sudah diajukan, menunggu persetujuan (SETUJU). PR
   - Kategori yang masih dipakai tidak bisa dihapus, hanya dinonaktifkan.
   - Pencarian pada nomor, judul, keterangan, dan nama file; bukan isi dokumen.
 
-## Pertanyaan terbuka
-1. Apakah semua Staf boleh melihat semua dokumen (usulan saat ini), atau ada dokumen yang hanya untuk Admin?
-2. Opsi tambahan: pratinjau dokumen, upload beberapa file sekaligus.
+## Keputusan
+- Semua Staf boleh melihat dan mengunduh semua dokumen; tidak ada penanda dokumen rahasia.
+- Pratinjau dokumen dan upload beberapa file sekaligus tidak masuk versi ini.
+
+## Rincian yang ditambahkan saat menulis PRD (bisa dikoreksi)
+- Ganti file = hapus lalu unggah ulang; tombol Ubah hanya untuk data dokumen.
+- Admin aktif terakhir tidak bisa dinonaktifkan; pengguna tidak dihapus, hanya dinonaktifkan.
+- Reset password dilakukan oleh Admin.
+- Filter tahun memakai Tanggal_Dokumen, atau Tanggal_Upload jika kosong.
 
 ## Langkah berikutnya
-Setelah SETUJU: buat dokumen PRD (tanpa diagram), lalu Flow Diagram Mermaid di chat.
+Pengguna meninjau PRD.md, lalu masuk tahap pembuatan aplikasi. Flow Diagram ditampilkan di chat dan tidak dimasukkan ke PRD.
