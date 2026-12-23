@@ -54,3 +54,9 @@ PRD disetujui dan aplikasi versi 1 SELESAI DIBUAT di folder app/. Belum dipasang
 1. Pengguna memasang aplikasi mengikuti PANDUAN.md.
 2. Uji di Apps Script asli: upload, cari, download, termasuk satu file besar mendekati 20 MB.
 3. Laporkan error atau permintaan perubahan.
+
+## Desain Stitch
+- Pengguna memberi gambar referensi: latar lavender lembut, gradasi pink ke ungu, panel kaca, pencarian di tengah.
+- Prompt Stitch 9 halaman disimpan di STITCH_PROMPT.md, memakai arah gambar itu.
+- Aplikasi di app/ masih bertema hijau. Belum diubah; menunggu hasil Stitch atau permintaan pengguna.
+
