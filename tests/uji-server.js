@@ -11,16 +11,16 @@ const berkasAktif = () => Object.values(g.file).filter(f => f.blob && !f.trashed
 
 let sandi, A, S1, S2, SK, INT;
 uji('setup membuat 3 Sheet, akun Admin, dan aman diulang', () => {
-  g.panggil('setupAppEnvironment');
+  g.panggil('setupDatabase');
   sandi = g.log.find(x => /^Password: /.test(x)).slice(10);
   const sblm = { ...g.props };
-  g.panggil('setupAppEnvironment');
+  g.panggil('setupDatabase');
   assert.deepStrictEqual(g.props, sblm);
   assert.strictEqual(g.tabel('USERS').length, 2);
   assert.strictEqual(g.tabel('KATEGORI').length, 3);
 });
 uji('fungsi pemilik ditolak bila dipanggil dari browser', () => {
-  for (const e of ['', 'lain@contoh.id']) { g.aktif.email = e; for (const f of ['setupAppEnvironment', 'resetSandiAdmin', 'keluarkanSemua']) assert.throws(() => g.panggil(f), /pemilik/); }
+  for (const e of ['', 'lain@contoh.id']) { g.aktif.email = e; for (const f of ['setupDatabase', 'resetSandiAdmin', 'keluarkanSemua']) assert.throws(() => g.panggil(f), /pemilik/); }
   g.aktif.email = 'pemilik@contoh.id';
 });
 uji('login benar/salah, password tersimpan sebagai hash', () => {
@@ -117,6 +117,19 @@ uji('login terkunci setelah 5 kali gagal; reset dari editor membukanya', () => {
   tolak(api('login', '', { username: 'admin', password: 'adminbaru9' }), /15 menit/);
   g.panggil('resetSandiAdmin');
   ya(api('login', '', { username: 'admin', password: g.log.filter(x => /^Password baru: /.test(x)).pop().slice(15) }));
+});
+uji('cache: Sheet tidak dibaca ulang, tulis langsung terlihat, data panjang utuh', () => {
+  const t = ya(api('login', '', { username: 'admin', password: g.log.filter(x => /^Password baru: /.test(x)).pop().slice(15) })).token;
+  const sh = g.sheet('DOKUMEN');
+  const awal = ya(api('muat', t)); const n = sh.baca;
+  for (let i = 0; i < 3; i++) assert.deepStrictEqual(ya(api('muat', t)), awal);
+  assert.strictEqual(sh.baca, n, 'harus dari cache');
+  for (let i = 0; i < 60; i++) ya(unggah(t, { judul: 'Arsip ' + i, kategori: INT, keterangan: '\u00e9"\n'.repeat(330), tanggal: '2024-05-06' }));
+  const a = ya(api('muat', t)), b = ya(api('muat', t));
+  assert.strictEqual(a.dokumen.length, awal.dokumen.length + 60);
+  assert.deepStrictEqual(a, b); assert.strictEqual(b.dokumen[0].tanggal, '2024-05-06');
+  ya(api('dokumen.hapus', t, { id: b.dokumen[0].id }));
+  assert.strictEqual(ya(api('muat', t)).dokumen.length, b.dokumen.length - 1);
 });
 assert(!g.log.some(x => /^ERR/.test(x)), g.log.filter(x => /^ERR/.test(x)).join());
 console.log(jml + ' uji server lulus');

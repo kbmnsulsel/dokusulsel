@@ -2,33 +2,36 @@
 
 Siapkan satu akun Google milik kantor. Semua berkas akan tersimpan di Drive akun ini.
 
-## 1. Buat proyek Apps Script
+Ingin melihat tampilannya dulu? Buka `app/index.html` langsung di browser. Mode pratinjau memakai data contoh, login dengan `admin` / `das12345`. Akun ini hanya berlaku di mode pratinjau.
 
-1. Masuk dengan akun Google kantor, buka https://script.google.com, lalu klik **Proyek baru**.
-2. Klik judul proyek di kiri atas, ganti menjadi `Arsip SK dan Dokumen Internal`.
+## 1. Buat spreadsheet dan buka Apps Script
 
-## 2. Salin empat file
+1. Masuk dengan akun Google kantor, buka https://sheets.new, lalu beri nama `Database Arsip SK`.
+2. Klik menu **Ekstensi** > **Apps Script**.
+
+Skrip harus dibuka dari spreadsheet ini, bukan dari script.google.com.
+
+## 2. Salin tiga file
 
 Semua file ada di folder `app/`.
 
 | File di folder `app/` | Cara membuat di Apps Script | Nama file |
 |---|---|---|
-| `Kode.gs` | Hapus isi file bawaan `Code.gs` atau `Kode.gs`, lalu tempel | `Kode` |
-| `Index.html` | Klik **+** > **HTML** | `Index` |
-| `Stylesheet.html` | Klik **+** > **HTML** | `Stylesheet` |
-| `JavaScript.html` | Klik **+** > **HTML** | `JavaScript` |
+| `code.gs` | Hapus isi file bawaan (`Code.gs` atau `Kode.gs`), lalu tempel | biarkan nama bawaannya |
+| `setup.gs` | Klik **+** > **Skrip** | `setup` |
+| `index.html` | Klik **+** > **HTML** | `index` |
 
-- Nama harus persis sama, termasuk huruf besar-kecil. Jangan mengetik `.html`, karena ditambahkan otomatis.
+- Nama `index` harus huruf kecil semua. Jangan mengetik `.gs` atau `.html`, karena ditambahkan otomatis.
 - Hapus dulu isi bawaan setiap file sebelum menempel.
 - Klik ikon **Simpan** setelah selesai.
 
 ## 3. Jalankan setup (satu kali)
 
-1. Buka file `Kode`, pilih fungsi **setupAppEnvironment** di bagian atas, lalu klik **Jalankan**.
-2. Saat diminta izin, pilih akun Anda. Jika muncul "Google belum memverifikasi aplikasi ini", klik **Lanjutan** > **Buka Arsip SK dan Dokumen Internal**, lalu **Izinkan**. Peringatan ini muncul karena aplikasinya buatan sendiri.
+1. Buka file `setup`, pilih fungsi **setupDatabase** di bagian atas, lalu klik **Jalankan**.
+2. Saat diminta izin, pilih akun Anda. Jika muncul "Google belum memverifikasi aplikasi ini", klik **Lanjutan** > **Buka (nama proyek)**, lalu **Izinkan**. Peringatan ini muncul karena aplikasinya buatan sendiri.
 3. Lihat **Log eksekusi**. **Catat password Admin**, karena hanya tampil sekali.
 
-Folder Drive dan database Google Sheets dibuat otomatis.
+Sheet DOKUMEN, KATEGORI, dan USERS serta folder Drive untuk berkas dibuat otomatis.
 
 ## 4. Terbitkan
 
@@ -50,6 +53,7 @@ Folder Drive dan database Google Sheets dibuat otomatis.
 
 - Jangan membagikan folder Drive, spreadsheet database, atau proyek Apps Script kepada Staf. Mereka cukup memakai aplikasi.
 - Jangan mengubah nama atau urutan kolom di spreadsheet.
+- Perubahan yang diketik langsung di spreadsheet baru terlihat di aplikasi paling lama 5 menit kemudian.
 
 ## Perawatan
 
@@ -57,14 +61,14 @@ Folder Drive dan database Google Sheets dibuat otomatis.
 |---|---|
 | Admin lupa password | Jalankan `resetSandiAdmin` di editor, password baru tampil di log |
 | Mengeluarkan semua pengguna | Jalankan `keluarkanSemua` di editor |
-| Memulihkan dokumen terhapus | Pulihkan file dari Sampah Drive (maksimal 30 hari), lalu ubah kolom `Status` di Sheet DOKUMEN menjadi `TRUE` |
+| Memulihkan dokumen terhapus | Pulihkan file dari Sampah Drive (maksimal 30 hari), lalu ubah kolom `Status` di Sheet DOKUMEN menjadi `TRUE`. Dokumen tampil lagi paling lama 5 menit kemudian |
 | Memperbarui kode | Tempel kode baru, simpan, lalu **Deploy** > **Kelola deployment** > ikon pensil > Versi: **Versi baru** > **Deploy**. URL tetap sama |
 
 ## Jika ada masalah
 
 | Gejala | Solusi |
 |---|---|
-| "Aplikasi belum disiapkan" | Jalankan `setupAppEnvironment` |
+| "Aplikasi belum disiapkan" | Jalankan `setupDatabase` |
 | "Maaf, saat ini file tidak dapat dibuka" | Biasanya karena browser masuk ke beberapa akun Google. Coba jendela samaran |
-| Halaman kosong atau error nama file | Periksa nama `Index`, `Stylesheet`, dan `JavaScript` |
+| "Tidak ada file HTML bernama index" | Ganti nama file HTML menjadi `index`, huruf kecil semua |
 | "Terlalu banyak percobaan" | Tunggu 15 menit |

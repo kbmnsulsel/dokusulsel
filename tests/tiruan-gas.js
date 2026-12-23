@@ -1,4 +1,4 @@
-// Tiruan layanan Google secukupnya untuk menjalankan app/Kode.gs di Node.
+// Tiruan layanan Google secukupnya untuk menjalankan app/setup.gs dan app/code.gs di Node.
 const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
 const APP = path.join(__dirname, '..', 'app');
 const bertanda = buf => Array.from(buf, b => (b > 127 ? b - 256 : b));
@@ -17,9 +17,9 @@ module.exports = function buat() {
   const sheet = nama => {
     const g = [], fmt = [];
     return {
-      g, getName: () => nama, getLastRow: () => g.length, getMaxRows: () => 1000, setFrozenRows() {},
+      baca: 0, g, getName: () => nama, getLastRow: () => g.length, getMaxRows: () => 1000, setFrozenRows() {},
       insertRowsAfter() {}, deleteRow(r) { g.splice(r - 1, 1); },
-      getDataRange: () => ({ getValues: () => g.map(r => r.slice()) }),
+      getDataRange() { return { getValues: () => { this.baca++; return g.map(r => r.slice()); } }; },
       getRange: (r, c, h, w) => {
         const o = {
           setNumberFormats(f) { fmt[r] = f[0]; return o; }, setFontWeight() { return o; },
@@ -40,16 +40,18 @@ module.exports = function buat() {
   const berkas = (id, blob) => ({ id, blob, trashed: false, getId: () => id, getSize: () => blob.b.length, getBlob: () => blob, moveTo() {}, setTrashed(t) { this.trashed = t; } });
   const folder = id => ({ getId: () => id, getUrl: () => 'url:' + id, createFolder: () => folder('F' + ++n), createFile(b) { const f = berkas('B' + ++n, b); file[f.id] = f; return f; } });
   const ctx = vm.createContext({
-    console: { error: m => log.push('ERR ' + m) }, Logger: { log: m => log.push(m) },
+    console: { warn: m => log.push('ERR ' + m), error: m => log.push('ERR ' + m) }, Logger: { log: m => log.push(m) },
     PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), setProperty: (k, v) => { props[k] = v; } }) },
-    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; },
+      getAll: ks => Object.fromEntries(ks.filter(k => k in cache).map(k => [k, cache[k]])),
+      putAll: o => { for (const k in o) { if (Buffer.byteLength(o[k]) > 102400) throw new Error('nilai cache terlalu besar'); cache[k] = o[k]; } } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     Session: { getActiveUser: () => ({ getEmail: () => aktif.email }), getEffectiveUser: () => ({ getEmail: () => 'pemilik@contoh.id' }) },
     DriveApp: { createFolder: () => folder('F' + ++n), getFolderById: folder, getFileById: id => { if (!file[id]) throw new Error('tidak ada'); return file[id]; } },
     SpreadsheetApp: {
       flush() {}, openById: id => buku[id],
-      create() {
-        const id = 'S' + ++n; let s = [sheet('Sheet1')]; file[id] = berkas(id, null);
+      getActiveSpreadsheet() {
+        const id = 'S1'; if (buku[id]) return buku[id]; let s = [sheet('Sheet1')];
         return (buku[id] = { getId: () => id, getUrl: () => 'url:' + id, setSpreadsheetTimeZone() {}, getSheets: () => s.slice(),
           getSheetByName: x => s.find(y => y.getName() === x) || null, insertSheet: x => { const y = sheet(x); s.push(y); return y; }, deleteSheet: x => { s = s.filter(y => y !== x); } });
       }
@@ -68,10 +70,9 @@ module.exports = function buat() {
   });
   // vm punya Date sendiri; samakan agar instanceof Date benar
   ctx.Date = Date;
-  vm.runInContext(fs.readFileSync(path.join(APP, 'Kode.gs'), 'utf8'), ctx);
+  vm.runInContext(['setup.gs', 'code.gs'].map(f => fs.readFileSync(path.join(APP, f), 'utf8')).join('\n'), ctx);
   // Setiap panggilan = eksekusi baru, seperti di Apps Script
-  const panggil = (f, ...a) => { vm.runInContext('_SS=null;_MEMO={};_PROP=null', ctx); const r = ctx[f](...a); return r === undefined ? r : JSON.parse(JSON.stringify(r)); };
-  const halaman = () => fs.readFileSync(path.join(APP, 'Index.html'), 'utf8')
-    .replace(/<\?!= include_\('(\w+)'\) \?>/g, (_, x) => fs.readFileSync(path.join(APP, x + '.html'), 'utf8'));
-  return { panggil, halaman, props, log, file, aktif, tabel: x => buku[props.SPREADSHEET_ID].getSheetByName(x).g, blob: (b, nm) => new Blob_(Buffer.from(b), nm, '') };
+  const panggil = (f, ...a) => { vm.runInContext('_SS=null;_MEMO={};_PROP=null;_MENULIS=false;_BERUBAH={}', ctx); const r = ctx[f](...a); return r === undefined ? r : JSON.parse(JSON.stringify(r)); };
+  const halaman = () => fs.readFileSync(path.join(APP, 'index.html'), 'utf8');
+  return { panggil, halaman, props, log, file, aktif, cache, sheet: x => buku[props.SPREADSHEET_ID].getSheetByName(x), tabel: x => buku[props.SPREADSHEET_ID].getSheetByName(x).g, blob: (b, nm) => new Blob_(Buffer.from(b), nm, '') };
 };

@@ -3,7 +3,7 @@
 Terakhir diperbarui: 23 Desember 2026
 
 ## Status
-PRD disetujui dan aplikasi versi 1 SELESAI DIBUAT di folder app/. Belum dipasang di akun Google kantor.
+Aplikasi versi 2 (tampilan Google Stitch) SELESAI DIBUAT di folder app/. Belum dipasang di akun Google kantor.
 
 ## Permintaan pengguna
 - WebApp simpel dan elegan.
@@ -42,21 +42,21 @@ PRD disetujui dan aplikasi versi 1 SELESAI DIBUAT di folder app/. Belum dipasang
 - Reset password dilakukan oleh Admin.
 - Filter tahun memakai Tanggal_Dokumen, atau Tanggal_Upload jika kosong.
 
-## Aplikasi versi 1
-- File: app/Kode.gs, app/Index.html, app/Stylesheet.html, app/JavaScript.html. Panduan pasang: PANDUAN.md.
-- Tanpa dashboard, grafik, dan mode gelap, sesuai permintaan aplikasi simpel.
-- Kunci rahasia dibuat otomatis dan disimpan di Script Properties, password disimpan sebagai hash.
-- Sesi login 12 jam; 5 kali salah password = terkunci 15 menit. Ganti password atau nonaktif = sesi langsung putus.
-- Larangan nomor sama berlaku per kategori yang bertanda "nomor wajib".
-- Pengujian: uji server dan uji tampilan lulus memakai tiruan layanan Google. Belum diuji di Apps Script sungguhan.
+## Desain
+- Pengguna memberi gambar referensi (lavender lembut, gradasi pink ke ungu, panel kaca), lalu mengekspor 12 layar dan DESIGN.md dari Google Stitch memakai STITCH_PROMPT.md.
+- Tampilan aplikasi mengikuti layar Stitch: login, dokumen, upload, ubah, hapus, pengaturan, form kategori, form pengguna, dan versi HP.
+- Isi contoh Stitch yang tidak ada di PRD tidak dibuat: status "Berlaku/Diarsipkan", filter departemen, tab SOP/Memo tetap. Tab mengikuti kategori yang dibuat Admin.
+
+## Aplikasi versi 2
+- File: app/setup.gs, app/code.gs, app/index.html. Panduan pasang: PANDUAN.md. Skrip terikat ke spreadsheet (Ekstensi > Apps Script).
+- Ubah dan hapus dokumen serta kelola kategori langsung tampil di layar, lalu disimpan di latar belakang; bila gagal, layar kembali mengikuti server.
+- Upload dan kelola pengguna menunggu jawaban server.
+- Data dokumen dan kategori di-cache 5 menit; perubahan lewat aplikasi langsung terlihat.
+- Akun admin/das12345 hanya untuk mode pratinjau. Password Admin asli dibuat acak saat setupDatabase.
+- Password disimpan sebagai hash, kunci rahasia di Script Properties, sesi 12 jam, 5 kali salah password = terkunci 15 menit.
+- Pengujian: 15 uji server dan uji tampilan lulus memakai tiruan layanan Google. Belum diuji di Apps Script sungguhan.
 
 ## Langkah berikutnya
 1. Pengguna memasang aplikasi mengikuti PANDUAN.md.
 2. Uji di Apps Script asli: upload, cari, download, termasuk satu file besar mendekati 20 MB.
 3. Laporkan error atau permintaan perubahan.
-
-## Desain Stitch
-- Pengguna memberi gambar referensi: latar lavender lembut, gradasi pink ke ungu, panel kaca, pencarian di tengah.
-- Prompt Stitch 9 halaman disimpan di STITCH_PROMPT.md, memakai arah gambar itu.
-- Aplikasi di app/ masih bertema hijau. Belum diubah; menunggu hasil Stitch atau permintaan pengguna.
-

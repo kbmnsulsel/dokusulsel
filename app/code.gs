@@ -1,13 +1,9 @@
 /**
- * ARSIP SK DAN DOKUMEN INTERNAL — backend Google Apps Script
+ * ARSIP SK DAN DOKUMEN INTERNAL - code.gs
+ * Backend: login, dokumen, kategori, pengguna, dan cache.
  *
- * Fungsi yang dijalankan manual dari editor (hanya pemilik skrip):
- *   setupAppEnvironment()  pemasangan pertama, aman dijalankan ulang
- *   resetSandiAdmin()      bila password Admin lupa
- *   keluarkanSemua()       mengakhiri semua sesi login
- *
- * Catatan: setiap fungsi tanpa akhiran "_" dapat dipanggil dari browser.
- * Karena itu fungsi manual di atas dijaga oleh pastikanPemilik_().
+ * Setiap fungsi tanpa akhiran "_" dapat dipanggil dari browser oleh siapa pun.
+ * Karena itu hanya ada dua pintu: api() dan unggahDokumen(), keduanya memeriksa sesi.
  */
 
 const NAMA_APP = 'Arsip SK dan Dokumen Internal';
@@ -16,6 +12,7 @@ const MAKS_MB = 20;
 const SESI_JAM = 12;
 const MAKS_GAGAL_LOGIN = 5;
 const KUNCI_LOGIN_DETIK = 15 * 60;
+const CACHE_DETIK = 300;                    // batas lama perubahan manual di Sheet belum terlihat
 const BYTE_PER_BAGIAN = 6 * 1024 * 1024;   // habis dibagi 3, agar base64 tiap bagian utuh
 
 const TIPE_FILE = {
@@ -31,26 +28,13 @@ const TIPE_FILE = {
   png: 'image/png'
 };
 
-// Urutan kolom di setiap Sheet. Format: '@' teks, lainnya mengikuti tipe data.
-const SKEMA = {
-  DOKUMEN: {
-    Dokumen_ID: '@', Nomor_Dokumen: '@', Judul: '@', Kategori_ID: '@', Tanggal_Dokumen: 'dd/mm/yyyy',
-    Keterangan: '@', Nama_File: '@', File_ID: '@', Tipe_File: '@', Ukuran_KB: '0',
-    Diunggah_Oleh: '@', Tanggal_Upload: 'dd/mm/yyyy hh:mm', Status: 'General'
-  },
-  KATEGORI: { Kategori_ID: '@', Nama_Kategori: '@', Wajib_Nomor: 'General', Status: 'General' },
-  USERS: { User_ID: '@', Username: '@', Password: '@', Nama_Lengkap: '@', Role: '@', Status: 'General' }
-};
-
 /* ───────────── Halaman & pintu masuk ───────────── */
 
 function doGet() {
-  return HtmlService.createTemplateFromFile('Index').evaluate()
+  return HtmlService.createHtmlOutputFromFile('index')
     .setTitle(NAMA_APP)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
-
-function include_(nama) { return HtmlService.createHtmlOutputFromFile(nama).getContent(); }
 
 const AKSI = {
   'muat':              { fn: function (saya) { return keadaan_(saya); } },
@@ -163,7 +147,7 @@ function keadaan_(saya) {
     dokumen.push({
       id: d.Dokumen_ID, nomor: d.Nomor_Dokumen, judul: d.Judul, kategori: d.Kategori_ID,
       tanggal: tanggalTeks_(d.Tanggal_Dokumen), keterangan: d.Keterangan, file: d.Nama_File,
-      tipe: d.Tipe_File, kb: Number(d.Ukuran_KB) || 0, oleh: nama[d.Diunggah_Oleh] || '-',
+      tipe: d.Tipe_File, kb: Number(d.Ukuran_KB) || 0, oleh: nama[d.Diunggah_Oleh] || '-', milik: d.Diunggah_Oleh === saya.User_ID,
       diunggah: tanggalTeks_(d.Tanggal_Upload),
       urut: d.Tanggal_Upload instanceof Date ? d.Tanggal_Upload.getTime() : 0,
       boleh: bolehUbah_(saya, d)
@@ -318,6 +302,7 @@ function kategoriHapus_(saya, d) {
       gagal_('Kategori sudah dipakai dokumen, jadi hanya dapat dinonaktifkan.');
     }
     sheet_('KATEGORI').deleteRow(kat._baris);
+    _BERUBAH.KATEGORI = true;
     _MEMO = {};
     return keadaan_(saya);
   });
@@ -370,12 +355,14 @@ function penggunaSimpan_(saya, d) {
 /* ───────────── Google Sheets ───────────── */
 
 let _SS = null;
-let _MEMO = {};    // isi Sheet, dibaca sekali per eksekusi
+let _MEMO = {};          // isi Sheet, dibaca sekali per eksekusi
+let _MENULIS = false;    // true selama kunci tulis dipegang
+let _BERUBAH = {};       // Sheet yang cache-nya harus dibuang
 
 function sheet_(nama) {
   if (!_SS) {
     const id = prop_('SPREADSHEET_ID');
-    if (!id) gagal_('Aplikasi belum disiapkan. Jalankan setupAppEnvironment() di editor Apps Script.');
+    if (!id) gagal_('Aplikasi belum disiapkan. Jalankan setupDatabase() di editor Apps Script.');
     _SS = SpreadsheetApp.openById(id);
   }
   const sh = _SS.getSheetByName(nama);
@@ -385,6 +372,13 @@ function sheet_(nama) {
 
 function baca_(nama) {
   if (_MEMO[nama]) return _MEMO[nama];
+  // USERS tidak di-cache agar nonaktif dan ganti password langsung berlaku.
+  // Saat menulis, data selalu dibaca langsung dari Sheet.
+  if (nama === 'USERS' || _MENULIS) return (_MEMO[nama] = bacaSheet_(nama));
+  return (_MEMO[nama] = getCachedData_(nama, CACHE_DETIK));
+}
+
+function bacaSheet_(nama) {
   const kolom = Object.keys(SKEMA[nama]);
   const hasil = [];
   sheet_(nama).getDataRange().getValues().forEach(function (r, i) {
@@ -396,8 +390,54 @@ function baca_(nama) {
     });
     hasil.push(o);
   });
-  return (_MEMO[nama] = hasil);
+  return hasil;
 }
+
+/* ───────────── Cache ───────────── */
+
+/**
+ * Kunci cache memuat nomor versi. Setiap perubahan data mengganti versi, sehingga data lama
+ * yang terlanjur ditulis oleh permintaan lain tidak akan terbaca lagi.
+ */
+function versiCache_(nama) {
+  const c = CacheService.getScriptCache();
+  let v = c.get('versi_' + nama);
+  if (!v) { v = Utilities.getUuid(); c.put('versi_' + nama, v, 21600); }
+  return nama + '_' + v;
+}
+
+function invalidateCache_(nama) { CacheService.getScriptCache().put('versi_' + nama, Utilities.getUuid(), 21600); }
+
+function getCachedData_(nama, detik) {
+  const c = CacheService.getScriptCache(), kunci = versiCache_(nama), POTONG = 30000;   // batas CacheService 100 KB per nilai
+  const jumlah = Number(c.get(kunci) || 0);
+  if (jumlah) {
+    const kunciBagian = [];
+    for (let i = 0; i < jumlah; i++) kunciBagian.push(kunci + '_' + i);
+    const isi = c.getAll(kunciBagian);
+    if (kunciBagian.every(function (k) { return isi[k]; })) {
+      const data = JSON.parse(kunciBagian.map(function (k) { return isi[k]; }).join(''));
+      data.forEach(function (o) {      // tanggal menjadi teks di JSON, kembalikan ke Date
+        Object.keys(SKEMA[nama]).forEach(function (k) {
+          if (SKEMA[nama][k].indexOf('dd/mm') === 0 && o[k]) o[k] = new Date(o[k]);
+        });
+      });
+      return data;
+    }
+  }
+  const data = bacaSheet_(nama), teks = JSON.stringify(data), bagian = {};
+  let n = 0;
+  for (let i = 0; i < teks.length; i += POTONG) bagian[kunci + '_' + n++] = teks.slice(i, i + POTONG);
+  try {
+    c.putAll(bagian, detik);
+    c.put(kunci, String(n), detik);
+  } catch (e) {
+    console.warn('Cache ' + nama + ' dilewati: ' + e.message);
+  }
+  return data;
+}
+
+/* ───────────── Tulis ───────────── */
 
 function cari_(nama, id) {
   const kunci = Object.keys(SKEMA[nama])[0];
@@ -418,6 +458,7 @@ function tulis_(nama, o) {
   sh.getRange(baris, 1, 1, kolom.length)
     .setNumberFormats([kolom.map(function (k) { return SKEMA[nama][k]; })])
     .setValues([nilai]);
+  _BERUBAH[nama] = true;
   _MEMO = {};
 }
 
@@ -426,10 +467,13 @@ function kunci_(fn) {
   if (!lock.tryLock(20000)) gagal_('Server sedang sibuk. Coba lagi sebentar lagi.');
   try {
     _MEMO = {};      // baca ulang data terbaru setelah kunci didapat
-    const hasil = fn();
-    SpreadsheetApp.flush();
-    return hasil;
+    _MENULIS = true;
+    return fn();
   } finally {
+    _MENULIS = false;
+    SpreadsheetApp.flush();
+    Object.keys(_BERUBAH).forEach(invalidateCache_);
+    _BERUBAH = {};
     lock.releaseLock();
   }
 }
@@ -480,7 +524,7 @@ function hmac_(teks, kunci) {
 
 function sidik_(teks) {
   const rahasia = prop_('SESSION_SECRET');
-  if (!rahasia) gagal_('Aplikasi belum disiapkan. Jalankan setupAppEnvironment() di editor Apps Script.');
+  if (!rahasia) gagal_('Aplikasi belum disiapkan. Jalankan setupDatabase() di editor Apps Script.');
   return hmac_(teks, rahasia);
 }
 
@@ -501,85 +545,4 @@ function samaAman_(a, b) {
   let r = 0;
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
-}
-
-/* ───────────── Dijalankan manual dari editor ───────────── */
-
-/** Menolak panggilan dari browser: pengunjung web app tidak pernah sama dengan pemilik skrip. */
-function pastikanPemilik_() {
-  const aktif = Session.getActiveUser().getEmail();
-  if (!aktif || aktif !== Session.getEffectiveUser().getEmail()) throw new Error('Hanya dapat dijalankan pemilik dari editor Apps Script.');
-}
-
-function setupAppEnvironment() {
-  pastikanPemilik_();
-  if (!prop_('SESSION_SECRET')) setProp_('SESSION_SECRET', acak_(64));
-  if (!prop_('PASSWORD_KEY')) setProp_('PASSWORD_KEY', acak_(64));
-
-  if (!prop_('ROOT_ID')) setProp_('ROOT_ID', DriveApp.createFolder(NAMA_APP).getId());
-  const root = DriveApp.getFolderById(prop_('ROOT_ID'));
-  if (!prop_('FOLDER_ID')) setProp_('FOLDER_ID', root.createFolder('Berkas Dokumen').getId());
-
-  let ss;
-  if (prop_('SPREADSHEET_ID')) {
-    ss = SpreadsheetApp.openById(prop_('SPREADSHEET_ID'));
-  } else {
-    ss = SpreadsheetApp.create('Database ' + NAMA_APP);
-    setProp_('SPREADSHEET_ID', ss.getId());
-    DriveApp.getFileById(ss.getId()).moveTo(root);
-  }
-  ss.setSpreadsheetTimeZone(ZONA);
-
-  Object.keys(SKEMA).forEach(function (nama) {
-    if (ss.getSheetByName(nama)) return;
-    const kolom = Object.keys(SKEMA[nama]);
-    const sh = ss.insertSheet(nama);
-    sh.getRange(1, 1, 1, kolom.length).setValues([kolom]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-  });
-  ss.getSheets().forEach(function (sh) {     // buang Sheet1 bawaan yang kosong
-    if (!SKEMA[sh.getName()] && sh.getLastRow() === 0) ss.deleteSheet(sh);
-  });
-
-  _SS = ss;
-  _MEMO = {};
-  if (!baca_('KATEGORI').length) {
-    tulis_('KATEGORI', { Kategori_ID: id_('KAT'), Nama_Kategori: 'Surat Keputusan (SK)', Wajib_Nomor: true, Status: true });
-    tulis_('KATEGORI', { Kategori_ID: id_('KAT'), Nama_Kategori: 'Dokumen Internal', Wajib_Nomor: false, Status: true });
-  }
-  if (!baca_('USERS').length) {
-    const sandi = acak_(12);
-    tulis_('USERS', { User_ID: id_('USR'), Username: 'admin', Password: hashSandi_(sandi), Nama_Lengkap: 'Administrator', Role: 'Admin', Status: true });
-    Logger.log('AKUN ADMIN PERTAMA (hanya tampil sekali, segera ganti setelah login)');
-    Logger.log('Username: admin');
-    Logger.log('Password: ' + sandi);
-  } else {
-    Logger.log('Akun sudah ada, password tidak diubah. Lupa password? Jalankan resetSandiAdmin().');
-  }
-  SpreadsheetApp.flush();
-  Logger.log('Folder Drive: ' + root.getUrl());
-  Logger.log('Database: ' + ss.getUrl());
-  Logger.log('Setup selesai.');
-}
-
-function resetSandiAdmin() {
-  pastikanPemilik_();
-  kunci_(function () {
-    const admin = baca_('USERS').filter(function (u) { return u.Role === 'Admin'; })
-      .sort(function (a, b) { return Number(b.Status) - Number(a.Status); })[0];
-    if (!admin) throw new Error('Tidak ada pengguna dengan role Admin di Sheet USERS.');
-    const sandi = acak_(12);
-    admin.Password = hashSandi_(sandi);
-    admin.Status = true;
-    tulis_('USERS', admin);
-    CacheService.getScriptCache().remove('gagal_' + sidik_(admin.Username.toLowerCase()));
-    Logger.log('Username: ' + admin.Username);
-    Logger.log('Password baru: ' + sandi);
-  });
-}
-
-function keluarkanSemua() {
-  pastikanPemilik_();
-  setProp_('SESSION_SECRET', acak_(64));
-  Logger.log('Semua sesi login diakhiri.');
 }
